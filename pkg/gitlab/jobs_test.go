@@ -1,10 +1,13 @@
 package gitlab
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 
@@ -221,4 +224,54 @@ func TestListRefMostRecentJobs(t *testing.T) {
 			assert.Error(t, err)
 		})
 	}
+}
+
+// TestListRefMostRecentJobsOffsetPagination ensures that the offset pagination fallback, used when
+// the GitLab version is unknown, moves on to the next page instead of requesting the first one forever.
+func TestListRefMostRecentJobsOffsetPagination(t *testing.T) {
+	_, mux, server, c := getMockedClient()
+	defer server.Close()
+
+	// Unknown GitLab version (e.g. GitLab was not reachable at startup) -> offset pagination
+	c.UpdateVersion(NewGitLabVersion(""))
+
+	var firstPageRequests, secondPageRequests atomic.Int32
+
+	mux.HandleFunc("/api/v4/projects/foo/jobs",
+		func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("page") == "1" {
+				firstPageRequests.Add(1)
+				w.Header().Set("X-Page", "1")
+				w.Header().Set("X-Next-Page", "2")
+				_, _ = fmt.Fprint(w, `[{"id":10,"name":"foo","ref":"other"}]`)
+
+				return
+			}
+
+			secondPageRequests.Add(1)
+			w.Header().Set("X-Page", "2")
+			_, _ = fmt.Fprint(w, `[{"id":3,"name":"foo","ref":"yay"}]`)
+		})
+
+	ref := schemas.Ref{
+		Project: schemas.NewProject("foo"),
+		Name:    "yay",
+		LatestJobs: schemas.Jobs{
+			"foo": {
+				ID:   1,
+				Name: "foo",
+			},
+		},
+	}
+
+	// Without pagination the first page would be requested until the deadline is exceeded
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	jobs, err := c.ListRefMostRecentJobs(ctx, ref)
+	assert.NoError(t, err)
+	assert.Len(t, jobs, 1)
+	assert.Equal(t, int64(3), jobs[0].ID)
+	assert.Equal(t, int32(1), firstPageRequests.Load())
+	assert.Equal(t, int32(1), secondPageRequests.Load())
 }
