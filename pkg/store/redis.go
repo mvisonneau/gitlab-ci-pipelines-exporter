@@ -305,6 +305,31 @@ func (r *Redis) SetMetric(ctx context.Context, m schemas.Metric) error {
 	return err
 }
 
+// RefreshMetricTTLs renews unchanged metrics in one round trip. A missing
+// marker or hash entry means the caller must rebuild the metrics.
+func (r *Redis) RefreshMetricTTLs(ctx context.Context, keys []schemas.MetricKey) (bool, error) {
+	if r.StoreConfig.TTLConfig == nil || r.StoreConfig.TTLConfig.Metric <= 0 {
+		return true, nil
+	}
+
+	commands, err := r.Pipelined(ctx, func(pipe redis.Pipeliner) error {
+		for _, k := range keys {
+			pipe.HExists(ctx, redisMetricsKey, string(k))
+			pipe.PExpire(ctx, getTTLMetricKey(k), r.StoreConfig.TTLConfig.Metric)
+		}
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	for _, cmd := range commands {
+		if !cmd.(*redis.BoolCmd).Val() {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // DelMetric ..
 func (r *Redis) DelMetric(ctx context.Context, k schemas.MetricKey) error {
 	_, err := r.HDel(ctx, redisMetricsKey, string(k)).Result()
@@ -540,12 +565,16 @@ func (r *Redis) ExecutedTasksCount(ctx context.Context) (uint64, error) {
 
 // HasProjectExpired ..
 func (r *Redis) HasProjectExpired(ctx context.Context, key schemas.ProjectKey) bool {
+	if r.StoreConfig.TTLConfig == nil || r.StoreConfig.TTLConfig.Project <= 0 {
+		return false
+	}
+
 	reply, err := r.Exists(ctx, getTTLProjectKey(key)).Result()
 	if err != nil {
 		return false
 	}
 
-	return reply > 0
+	return reply == 0
 }
 
 func getTTLProjectKey(key schemas.ProjectKey) string {
@@ -554,12 +583,16 @@ func getTTLProjectKey(key schemas.ProjectKey) string {
 
 // HasRefExpired ..
 func (r *Redis) HasRefExpired(ctx context.Context, key schemas.RefKey) bool {
+	if r.StoreConfig.TTLConfig == nil || r.StoreConfig.TTLConfig.Ref <= 0 {
+		return false
+	}
+
 	reply, err := r.Exists(ctx, getTTLRefKey(key)).Result()
 	if err != nil {
 		return false
 	}
 
-	return reply > 0
+	return reply == 0
 }
 
 func getTTLRefKey(key schemas.RefKey) string {
@@ -568,12 +601,16 @@ func getTTLRefKey(key schemas.RefKey) string {
 
 // HasMetricExpired ..
 func (r *Redis) HasMetricExpired(ctx context.Context, key schemas.MetricKey) bool {
+	if r.StoreConfig.TTLConfig == nil || r.StoreConfig.TTLConfig.Metric <= 0 {
+		return false
+	}
+
 	reply, err := r.Exists(ctx, getTTLMetricKey(key)).Result()
 	if err != nil {
 		return false
 	}
 
-	return reply > 0
+	return reply == 0
 }
 
 func getTTLMetricKey(key schemas.MetricKey) string {
