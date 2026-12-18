@@ -2,12 +2,14 @@ package controller
 
 import (
 	"context"
+	"maps"
 	"reflect"
 	"regexp"
 
 	log "github.com/sirupsen/logrus"
 
 	"github.com/mvisonneau/gitlab-ci-pipelines-exporter/pkg/schemas"
+	"github.com/mvisonneau/gitlab-ci-pipelines-exporter/pkg/store"
 )
 
 // PullRefPipelineJobsMetrics ..
@@ -88,8 +90,25 @@ func (c *Controller) ProcessJobMetrics(ctx context.Context, ref schemas.Ref, job
 	// In case a job gets restarted, it will have an ID greated than the previous one(s)
 	// jobs in new pipelines should get greated IDs too
 	lastJob, lastJobExists := ref.LatestJobs[job.Name]
+	jobStatus := job.Status
+	if jobStatus == "failed" && job.AllowFailure {
+		jobStatus = "success_with_warnings"
+	}
+
 	if lastJobExists && reflect.DeepEqual(lastJob, job) {
-		return
+		r, ok := c.Store.(*store.Redis)
+		if !ok {
+			return
+		}
+		keys := jobMetricKeys(labels, jobStatus, ref.Project.OutputSparseStatusMetrics)
+		fresh, err := r.RefreshMetricTTLs(ctx, keys)
+		if err != nil {
+			log.WithError(err).WithFields(projectRefLogFields).Warn("refreshing job metric TTLs")
+			return
+		}
+		if fresh {
+			return
+		}
 	}
 
 	// Update the ref in the store
@@ -159,10 +178,16 @@ func (c *Controller) ProcessJobMetrics(ctx context.Context, ref schemas.Ref, job
 	lastJobTriggered := !jobTriggeredRegexp.MatchString(lastJob.Status)
 	jobTriggered := !jobTriggeredRegexp.MatchString(job.Status)
 
-	if jobRunCountExists && ((lastJob.ID != job.ID && jobTriggered) || (lastJob.ID == job.ID && jobTriggered && !lastJobTriggered)) {
-		storeGetMetric(ctx, c.Store, &jobRunCount)
-
-		jobRunCount.Value++
+	if jobRunCountExists {
+		previous := jobRunCount
+		if err := c.Store.GetMetric(ctx, &previous); err != nil {
+			log.WithError(err).WithFields(projectRefLogFields).Warn("reading job counter")
+			return
+		}
+		jobRunCount.Value = previous.Value
+		if jobTriggered && (lastJob.ID != job.ID || !lastJobTriggered) {
+			jobRunCount.Value++
+		}
 	}
 
 	storeSetMetric(ctx, c.Store, jobRunCount)
@@ -173,11 +198,6 @@ func (c *Controller) ProcessJobMetrics(ctx context.Context, ref schemas.Ref, job
 		Value:  job.ArtifactSize,
 	})
 
-	jobStatus := job.Status
-	if jobStatus == "failed" && job.AllowFailure {
-		jobStatus = "success_with_warnings"
-	}
-
 	emitStatusMetric(
 		ctx,
 		c.Store,
@@ -187,4 +207,23 @@ func (c *Controller) ProcessJobMetrics(ctx context.Context, ref schemas.Ref, job
 		jobStatus,
 		ref.Project.OutputSparseStatusMetrics,
 	)
+}
+
+func jobMetricKeys(labels map[string]string, status string, sparse bool) []schemas.MetricKey {
+	var keys []schemas.MetricKey
+	for _, kind := range []schemas.MetricKind{
+		schemas.MetricKindJobID, schemas.MetricKindJobTimestamp,
+		schemas.MetricKindJobDurationSeconds, schemas.MetricKindJobQueuedDurationSeconds,
+		schemas.MetricKindJobRunCount, schemas.MetricKindJobArtifactSizeBytes,
+	} {
+		keys = append(keys, schemas.Metric{Kind: kind, Labels: labels}.Key())
+	}
+	statusLabels := maps.Clone(labels)
+	for _, name := range statusesList {
+		if !sparse || name == status {
+			statusLabels["status"] = name
+			keys = append(keys, schemas.Metric{Kind: schemas.MetricKindJobStatus, Labels: statusLabels}.Key())
+		}
+	}
+	return keys
 }
