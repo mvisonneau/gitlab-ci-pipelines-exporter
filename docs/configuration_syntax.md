@@ -326,6 +326,11 @@ project_defaults:
         # Fetch test reports in a separate metric (optiona, default: false)
         enabled: false
 
+        from_unfinished_pipelines:
+          # Also fetch the test reports of pipelines which are not finished yet,
+          # eg: running or manual (optional, default: false)
+          enabled: false
+
         test_cases:
         # Fetch test cases reports in a separate metric (optional, default: false)
           enabled: false
@@ -440,6 +445,11 @@ projects:
         test_reports:
           # Fetch test reports in a separate metric (optiona, default: false)
           enabled: false
+
+          from_unfinished_pipelines:
+            # Also fetch the test reports of pipelines which are not finished yet,
+            # eg: running or manual (optional, default: false)
+            enabled: false
 
           test_cases:
           # Fetch test cases reports in a separate metric (optional, default: false)
@@ -575,6 +585,11 @@ wildcards:
           from_child_pipelines:
             # Combines test reports from subsequent child/downstream pipelines
             # (optional, default: false)
+            enabled: false
+
+          from_unfinished_pipelines:
+            # Also fetch the test reports of pipelines which are not finished yet,
+            # eg: running or manual (optional, default: false)
             enabled: false
 
           test_cases:

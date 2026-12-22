@@ -379,6 +379,92 @@ func TestPullRefTestReportMetrics(t *testing.T) {
 	assert.Equal(t, tcStatus, metrics[tcStatus.Key()])
 }
 
+func TestPullRefTestReportPipelineStatuses(t *testing.T) {
+	tests := map[string]struct {
+		pipeline       string
+		fromUnfinished bool
+		expected       bool
+	}{
+		"success": {
+			pipeline: `{"id":1,"status":"success"}`,
+			expected: true,
+		},
+		"success with warnings": {
+			pipeline: `{"id":1,"status":"success","detailed_status":{"group":"success-with-warnings"}}`,
+			expected: true,
+		},
+		"failed": {
+			pipeline: `{"id":1,"status":"failed"}`,
+			expected: true,
+		},
+		"canceled": {
+			pipeline: `{"id":1,"status":"canceled"}`,
+			expected: true,
+		},
+		"running": {
+			pipeline: `{"id":1,"status":"running"}`,
+			expected: false,
+		},
+		"manual": {
+			pipeline: `{"id":1,"status":"manual"}`,
+			expected: false,
+		},
+		"running, from unfinished pipelines": {
+			pipeline:       `{"id":1,"status":"running"}`,
+			fromUnfinished: true,
+			expected:       true,
+		},
+		"manual, from unfinished pipelines": {
+			pipeline:       `{"id":1,"status":"manual"}`,
+			fromUnfinished: true,
+			expected:       true,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx, c, mux, srv := newTestController(config.Config{})
+			defer srv.Close()
+
+			mux.HandleFunc("/api/v4/projects/foo/pipelines",
+				func(w http.ResponseWriter, _ *http.Request) {
+					_, _ = fmt.Fprint(w, `[{"id":1}]`)
+				})
+
+			mux.HandleFunc("/api/v4/projects/foo/pipelines/1",
+				func(w http.ResponseWriter, _ *http.Request) {
+					_, _ = fmt.Fprint(w, tc.pipeline)
+				})
+
+			mux.HandleFunc("/api/v4/projects/foo/pipelines/1/test_report",
+				func(w http.ResponseWriter, _ *http.Request) {
+					_, _ = fmt.Fprint(w, `{"total_count": 1}`)
+				})
+
+			p := schemas.NewProject("foo")
+			p.Pull.Pipeline.TestReports.Enabled = true
+			p.Pull.Pipeline.TestReports.FromUnfinishedPipelines.Enabled = tc.fromUnfinished
+
+			ref := schemas.NewRef(p, schemas.RefKindBranch, "bar")
+			assert.NoError(t, c.PullRefMetrics(ctx, ref))
+
+			metrics, err := c.Store.Metrics(ctx)
+			assert.NoError(t, err)
+
+			totalCount := schemas.Metric{
+				Kind:   schemas.MetricKindTestReportTotalCount,
+				Labels: ref.DefaultLabelsValues(),
+			}
+
+			if tc.expected {
+				assert.Contains(t, metrics, totalCount.Key())
+			} else {
+				assert.NotContains(t, metrics, totalCount.Key())
+			}
+		})
+	}
+}
+
 func TestPullRefMetricsMergeRequestPipeline(t *testing.T) {
 	ctx, c, mux, srv := newTestController(config.Config{})
 	defer srv.Close()

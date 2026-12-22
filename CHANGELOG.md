@@ -7,6 +7,15 @@ and this project adheres to [0ver](https://0ver.org) (more or less).
 
 ## [Unreleased]
 
+### Added
+
+* new configuration parameter: `pull.pipeline.test_reports.from_unfinished_pipelines.enabled`, to also fetch the test reports of pipelines which are not finished yet
+
+### Changed
+
+* webhooks: attach job events triggered by merge request pipelines to the merge request ref instead of considering them as branches
+* fetch the test reports of `canceled` and `success_with_warnings` pipelines
+
 ## [v0.5.10] - 2025-01-14
 
 * fix(deps): update module google.golang.org/grpc to v1.67.1 by @renovate in https://github.com/mvisonneau/gitlab-ci-pipelines-exporter/pull/904
