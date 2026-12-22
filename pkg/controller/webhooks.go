@@ -44,7 +44,12 @@ func (c *Controller) processJobEvent(ctx context.Context, e goGitlab.JobEvent) {
 		refName = e.Ref
 	)
 
-	if e.Tag {
+	// Unlike pipeline events, job ones do not hold any merge request details. The only
+	// way to figure out that a job belongs to one is to look at its ref.
+	if iid, ok := mergeRequestIIDFromJobRef(e.Ref); ok {
+		refKind = schemas.RefKindMergeRequest
+		refName = iid
+	} else if e.Tag {
 		refKind = schemas.RefKindTag
 	} else {
 		refKind = schemas.RefKindBranch
@@ -64,6 +69,19 @@ func (c *Controller) processJobEvent(ctx context.Context, e goGitlab.JobEvent) {
 		refKind,
 		refName,
 	))
+}
+
+// mergeRequestIIDFromJobRef returns the IID of the merge request a job ref refers to, if any.
+func mergeRequestIIDFromJobRef(ref string) (string, bool) {
+	// GetMergeRequestIIDFromRefName also accepts bare IIDs, which would be
+	// indistinguishable from branches or tags with a numerical name
+	if !strings.HasPrefix(ref, "refs/merge-requests/") {
+		return "", false
+	}
+
+	iid, err := schemas.GetMergeRequestIIDFromRefName(ref)
+
+	return iid, err == nil
 }
 
 func (c *Controller) processPushEvent(ctx context.Context, e goGitlab.PushEvent) {

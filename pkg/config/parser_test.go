@@ -116,6 +116,9 @@ project_defaults:
       variables:
         enabled: true
         regexp: "^CI_"
+      test_reports:
+        from_unfinished_pipelines:
+          enabled: true
       per_ref: 3
 
 projects:
@@ -231,6 +234,7 @@ wildcards:
 	xcfg.ProjectDefaults.Pull.Pipeline.Jobs.Enabled = true
 	xcfg.ProjectDefaults.Pull.Pipeline.Variables.Enabled = true
 	xcfg.ProjectDefaults.Pull.Pipeline.Variables.Regexp = `^CI_`
+	xcfg.ProjectDefaults.Pull.Pipeline.TestReports.FromUnfinishedPipelines.Enabled = true
 	xcfg.ProjectDefaults.Pull.Pipeline.PerRef = 3
 
 	p1 := NewProject("foo/project")

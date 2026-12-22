@@ -86,9 +86,10 @@ func (c *Controller) PullRefMetrics(ctx context.Context, ref schemas.Ref) error 
 func (c *Controller) ProcessPipelinesMetrics(ctx context.Context, ref schemas.Ref, apiPipeline *goGitlab.PipelineInfo) error {
 	finishedStatusesList := []string{
 		"success",
+		"success_with_warnings",
 		"failed",
 		"skipped",
-		"cancelled",
+		"canceled",
 	}
 
 	pipeline, err := c.Gitlab.GetRefPipeline(ctx, ref, apiPipeline.ID)
@@ -196,7 +197,9 @@ func (c *Controller) ProcessPipelinesMetrics(ctx context.Context, ref schemas.Re
 	}
 
 	// fetch pipeline test report
-	if ref.Project.Pull.Pipeline.TestReports.Enabled && slices.Contains(finishedStatusesList, ref.LatestPipeline.Status) {
+	testReports := ref.Project.Pull.Pipeline.TestReports
+	if testReports.Enabled &&
+		(testReports.FromUnfinishedPipelines.Enabled || slices.Contains(finishedStatusesList, ref.LatestPipeline.Status)) {
 		ref.LatestPipeline.TestReport, err = c.Gitlab.GetRefPipelineTestReport(ctx, ref)
 		if err != nil {
 			return err

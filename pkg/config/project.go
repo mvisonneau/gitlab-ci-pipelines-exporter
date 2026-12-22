@@ -148,14 +148,21 @@ type ProjectPullPipelineVariables struct {
 // ProjectPullPipelineTestReports ..
 type ProjectPullPipelineTestReports struct {
 	// Enabled set to true will attempt to retrieve the test report included in the pipeline.
-	Enabled            bool                                             `default:"false" yaml:"enabled"`
-	FromChildPipelines ProjectPullPipelineTestReportsFromChildPipelines `yaml:"from_child_pipelines"`
-	TestCases          ProjectPullPipelineTestReportsTestCases          `yaml:"test_cases"`
+	Enabled                 bool                                                  `default:"false" yaml:"enabled"`
+	FromChildPipelines      ProjectPullPipelineTestReportsFromChildPipelines      `yaml:"from_child_pipelines"`
+	FromUnfinishedPipelines ProjectPullPipelineTestReportsFromUnfinishedPipelines `yaml:"from_unfinished_pipelines"`
+	TestCases               ProjectPullPipelineTestReportsTestCases               `yaml:"test_cases"`
 }
 
 // ProjectPullPipelineTestReportsFromChildPipelines ..
 type ProjectPullPipelineTestReportsFromChildPipelines struct {
 	// Enabled set to true will pull pipeline jobs from child/downstream pipelines related metrics.
+	Enabled bool `default:"false" yaml:"enabled"`
+}
+
+// ProjectPullPipelineTestReportsFromUnfinishedPipelines ..
+type ProjectPullPipelineTestReportsFromUnfinishedPipelines struct {
+	// Enabled set to true will also pull the test reports of pipelines which are not finished yet (eg: running or manual).
 	Enabled bool `default:"false" yaml:"enabled"`
 }
 
