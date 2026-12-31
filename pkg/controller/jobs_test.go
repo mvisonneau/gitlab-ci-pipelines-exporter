@@ -172,3 +172,55 @@ func TestProcessJobMetrics(t *testing.T) {
 	}
 	assert.Equal(t, status, metrics[status.Key()])
 }
+
+// #1080: when a job transitions from "created" (no runner yet) to "success"
+// (assigned runner), mutable labels such as runner_description change.
+// Sparse status metrics stored under the previous label set must be deleted so
+// stale status="created" == 1 series do not remain exposed indefinitely.
+func TestProcessJobMetricsRemovesStaleSparseStatusOnLabelChange(t *testing.T) {
+	ctx, c, _, srv := newTestController(config.Config{})
+	srv.Close()
+
+	p := schemas.NewProject("my_repo")
+	p.OutputSparseStatusMetrics = true
+	p.Pull.Pipeline.Jobs.RunnerDescription.Enabled = true
+
+	ref := schemas.NewRef(p, schemas.RefKindBranch, "main")
+	ref.LatestPipeline.ID = 10
+	_ = c.Store.SetRef(ctx, ref)
+
+	createdJob := schemas.Job{
+		ID:     100,
+		Name:   "build",
+		Stage:  "container_build",
+		Status: "created",
+	}
+	c.ProcessJobMetrics(ctx, ref, createdJob)
+
+	finishedJob := schemas.Job{
+		ID:     100,
+		Name:   "build",
+		Stage:  "container_build",
+		Status: "success",
+		Runner: schemas.Runner{
+			Description: "buildkit-runner-1",
+		},
+	}
+	c.ProcessJobMetrics(ctx, ref, finishedJob)
+
+	metrics, err := c.Store.Metrics(ctx)
+	assert.NoError(t, err)
+
+	var activeJobStatuses []schemas.Metric
+	for _, m := range metrics {
+		if m.Kind == schemas.MetricKindJobStatus {
+			activeJobStatuses = append(activeJobStatuses, m)
+		}
+	}
+	assert.Len(t, activeJobStatuses, 1, "expected stale created metric to be removed")
+	if len(activeJobStatuses) == 1 {
+		assert.Equal(t, "success", activeJobStatuses[0].Labels["status"])
+		assert.Equal(t, "buildkit-runner-1", activeJobStatuses[0].Labels["runner_description"])
+		assert.Equal(t, float64(1), activeJobStatuses[0].Value)
+	}
+}
