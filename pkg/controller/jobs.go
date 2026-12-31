@@ -42,14 +42,7 @@ func (c *Controller) PullRefMostRecentJobsMetrics(ctx context.Context, ref schem
 	return nil
 }
 
-// ProcessJobMetrics ..
-func (c *Controller) ProcessJobMetrics(ctx context.Context, ref schemas.Ref, job schemas.Job) {
-	projectRefLogFields := log.Fields{
-		"project-name": ref.Project.Name,
-		"job-name":     job.Name,
-		"job-id":       job.ID,
-	}
-
+func jobMetricLabels(ref schemas.Ref, job schemas.Job, projectRefLogFields log.Fields) map[string]string {
 	labels := ref.DefaultLabelsValues()
 	labels["stage"] = job.Stage
 	labels["job_name"] = job.Name
@@ -59,13 +52,10 @@ func (c *Controller) ProcessJobMetrics(ctx context.Context, ref schemas.Ref, job
 	if ref.Project.Pull.Pipeline.Jobs.RunnerDescription.Enabled {
 		re, err := regexp.Compile(ref.Project.Pull.Pipeline.Jobs.RunnerDescription.AggregationRegexp)
 		if err != nil {
-			log.WithContext(ctx).
-				WithFields(projectRefLogFields).
+			log.WithFields(projectRefLogFields).
 				WithError(err).
 				Error("invalid job runner description aggregation regexp")
-		}
-
-		if re.MatchString(job.Runner.Description) {
+		} else if re.MatchString(job.Runner.Description) {
 			labels["runner_description"] = ref.Project.Pull.Pipeline.Jobs.RunnerDescription.AggregationRegexp
 		} else {
 			labels["runner_description"] = job.Runner.Description
@@ -74,6 +64,19 @@ func (c *Controller) ProcessJobMetrics(ctx context.Context, ref schemas.Ref, job
 		// TODO: Figure out how to completely remove it from the exporter instead of keeping it empty
 		labels["runner_description"] = ""
 	}
+
+	return labels
+}
+
+// ProcessJobMetrics ..
+func (c *Controller) ProcessJobMetrics(ctx context.Context, ref schemas.Ref, job schemas.Job) {
+	projectRefLogFields := log.Fields{
+		"project-name": ref.Project.Name,
+		"job-name":     job.Name,
+		"job-id":       job.ID,
+	}
+
+	labels := jobMetricLabels(ref, job, projectRefLogFields)
 
 	// Refresh ref state from the store
 	if err := c.Store.GetRef(ctx, &ref); err != nil {
@@ -176,6 +179,28 @@ func (c *Controller) ProcessJobMetrics(ctx context.Context, ref schemas.Ref, job
 	jobStatus := job.Status
 	if jobStatus == "failed" && job.AllowFailure {
 		jobStatus = "success_with_warnings"
+	}
+
+	// If mutable job labels (such as runner_description, failure_reason, stage,
+	// or tag_list) changed since the previous snapshot — e.g. a job moved from
+	// "created" (no runner yet) to "running"/"success" (assigned runner) —
+	// delete any stale status series stored under the previous label set so
+	// sparse status metrics do not remain stuck at 1 (#1080).
+	if lastJobExists {
+		oldLabels := jobMetricLabels(ref, lastJob, projectRefLogFields)
+		if !reflect.DeepEqual(oldLabels, labels) {
+			for _, st := range statusesList {
+				staleLabels := make(map[string]string, len(oldLabels)+1)
+				for k, v := range oldLabels {
+					staleLabels[k] = v
+				}
+				staleLabels["status"] = st
+				storeDelMetric(ctx, c.Store, schemas.Metric{
+					Kind:   schemas.MetricKindJobStatus,
+					Labels: staleLabels,
+				})
+			}
+		}
 	}
 
 	emitStatusMetric(
