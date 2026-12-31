@@ -184,6 +184,7 @@ func TestProcessJobMetricsRemovesStaleSparseStatusOnLabelChange(t *testing.T) {
 	p := schemas.NewProject("my_repo")
 	p.OutputSparseStatusMetrics = true
 	p.Pull.Pipeline.Jobs.RunnerDescription.Enabled = true
+	p.Pull.Pipeline.Jobs.RunnerDescription.AggregationRegexp = `^special-.*`
 
 	ref := schemas.NewRef(p, schemas.RefKindBranch, "main")
 	ref.LatestPipeline.ID = 10
