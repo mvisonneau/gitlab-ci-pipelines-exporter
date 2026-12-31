@@ -111,9 +111,13 @@ func (c *Controller) ProcessPipelinesMetrics(ctx context.Context, ref schemas.Re
 		}
 	}
 
-	var cachedPipeline schemas.Pipeline
+	cachedPipeline := schemas.Pipeline{ID: pipeline.ID}
+	cachedPipelineExists, _ := c.Store.PipelineExists(ctx, cachedPipeline.Key())
+	if cachedPipelineExists {
+		_ = c.Store.GetPipeline(ctx, &cachedPipeline)
+	}
 
-	if _ = c.Store.GetPipeline(ctx, &cachedPipeline); cachedPipeline.ID == 0 || !reflect.DeepEqual(pipeline, cachedPipeline) {
+	if !cachedPipelineExists || !reflect.DeepEqual(pipeline, cachedPipeline) {
 		formerPipeline := ref.LatestPipeline
 		ref.LatestPipeline = pipeline
 

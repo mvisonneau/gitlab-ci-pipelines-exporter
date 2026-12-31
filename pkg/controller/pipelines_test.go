@@ -412,3 +412,96 @@ func TestPullRefMetricsMergeRequestPipeline(t *testing.T) {
 			"1234",
 		)))
 }
+
+func TestPullRefMetricsRefreshesOrphanedJobAfterNewerPipeline(t *testing.T) {
+	ctx, c, mux, srv := newTestController(config.Config{})
+	defer srv.Close()
+
+	currentPipelines := `[{"id":1}]`
+	jobStatus := "running"
+
+	mux.HandleFunc("/api/v4/projects/foo/pipelines",
+		func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, currentPipelines)
+		})
+
+	mux.HandleFunc("/api/v4/projects/foo/pipelines/1",
+		func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"id":1,"created_at":"2016-08-11T11:27:00.085Z","updated_at":"2016-08-11T11:28:00.085Z","duration":10,"status":"running","source":"push"}`)
+		})
+
+	mux.HandleFunc("/api/v4/projects/foo/pipelines/1/jobs",
+		func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprintf(w, `[{"id":10,"name":"build","stage":"test","ref":"bar","status":%q,"created_at":"2016-08-11T11:28:00.085Z"}]`, jobStatus)
+		})
+
+	mux.HandleFunc("/api/v4/projects/foo/pipelines/2",
+		func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `{"id":2,"created_at":"2016-08-11T11:30:00.085Z","updated_at":"2016-08-11T11:30:00.085Z","duration":0,"status":"skipped","source":"push"}`)
+		})
+
+	mux.HandleFunc("/api/v4/projects/foo/pipelines/2/jobs",
+		func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, `[]`)
+		})
+
+	mux.HandleFunc("/api/v4/projects/foo/jobs",
+		func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprintf(w, `[{"id":10,"name":"build","stage":"test","ref":"bar","status":%q,"created_at":"2016-08-11T11:28:00.085Z"}]`, jobStatus)
+		})
+
+	p := schemas.NewProject("foo")
+	p.Pull.Pipeline.Jobs.Enabled = true
+	p.Pull.Pipeline.Jobs.FromChildPipelines.Enabled = false
+	ref := schemas.NewRef(p, schemas.RefKindBranch, "bar")
+
+	// Poll 1: pipeline 1 is running with job "build" in status "running".
+	assert.NoError(t, c.PullRefMetrics(ctx, ref))
+
+	// Job "build" finishes, and a newer skipped pipeline 2 (without "build") becomes latest.
+	jobStatus = "success"
+	currentPipelines = `[{"id":2}]`
+
+	// Poll 2: observes pipeline 2; Poll 3: pipeline 2 is cached/unchanged and refreshes tracked jobs.
+	assert.NoError(t, c.PullRefMetrics(ctx, ref))
+	assert.NoError(t, c.PullRefMetrics(ctx, ref))
+
+	metrics, _ := c.Store.Metrics(ctx)
+	runningMetric := schemas.Metric{
+		Kind: schemas.MetricKindJobStatus,
+		Labels: map[string]string{
+			"kind":               string(schemas.RefKindBranch),
+			"project":            "foo",
+			"ref":                "bar",
+			"topics":             "",
+			"variables":          "",
+			"source":             "push",
+			"stage":              "test",
+			"job_name":           "build",
+			"tag_list":           "",
+			"failure_reason":     "",
+			"runner_description": "",
+			"status":             "running",
+		},
+	}
+	successMetric := schemas.Metric{
+		Kind: schemas.MetricKindJobStatus,
+		Labels: map[string]string{
+			"kind":               string(schemas.RefKindBranch),
+			"project":            "foo",
+			"ref":                "bar",
+			"topics":             "",
+			"variables":          "",
+			"source":             "push",
+			"stage":              "test",
+			"job_name":           "build",
+			"tag_list":           "",
+			"failure_reason":     "",
+			"runner_description": "",
+			"status":             "success",
+		},
+	}
+
+	assert.Equal(t, float64(0), metrics[runningMetric.Key()].Value)
+	assert.Equal(t, float64(1), metrics[successMetric.Key()].Value)
+}
